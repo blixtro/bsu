@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <title>تسجيل الحضور - جامعة بني سويف الوطنية</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+            font-family: 'Tahoma', sans-serif;
+        }
+        .card-custom {
+            max-width: 500px;
+            margin: auto;
+            border-radius: 20px;
+            overflow: hidden;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.2);
+        }
+        .logo {
+            width: 100px;
+            margin-bottom: 15px;
+        }
+        .btn-submit {
+            background: linear-gradient(45deg, #667eea, #764ba2);
+            border: none;
+            padding: 12px;
+            font-weight: bold;
+            transition: 0.3s;
+        }
+        .btn-submit:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102,126,234,0.4);
+        }
+        .loading-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.8);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 9999;
+            color: white;
+            flex-direction: column;
+        }
+        .coord-row {
+            background: #f8f9fa;
+            border-radius: 10px;
+            padding: 10px;
+            margin-top: 10px;
+        }
+        .form-label {
+            font-weight: 600;
+        }
+        hr {
+            margin: 15px 0;
+        }
+    </style>
+</head>
+<body>
+
+<div id="loadingOverlay" class="loading-overlay">
+    <div class="spinner-border text-light mb-3" style="width: 3rem; height: 3rem;"></div>
+    <h5>جاري تحديد موقعك...</h5>
+    <p class="text-light">يرجى السماح للتطبيق بالوصول إلى الموقع</p>
+</div>
+
+<div class="container">
+    <div class="card card-custom">
+        <div class="card-body p-4">
+            <div class="text-center">
+                <img src="https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcThdQsNVzCdPua4FFkVZH4mxVppzX4LmOS8Vg&s" alt="University Logo" class="logo">
+                <h4 class="mb-0">Attendance-B407</h4>
+                <small class="text-muted">Beni Suef National University</small>
+            </div>
+
+            <div id="status" class="alert alert-info mt-3 text-center">
+                جاري تجهيز النموذج...
+            </div>
+
+            <form id="attendanceForm">
+                <div class="mb-3">
+                    <label for="name" class="form-label">الاسم بالكامل</label>
+                    <input type="text" id="name" class="form-control" required placeholder="أدخل اسمك كاملاً">
+                </div>
+
+                <div class="mb-3">
+                    <label for="studentId" class="form-label">الرقم الجامعي</label>
+                    <input type="text" id="studentId" class="form-control" required placeholder="أدخل الرقم الجامعي">
+                </div>
+
+                <hr>
+                <div class="coord-row">
+                    <div class="mb-2 text-center">
+                        <strong>📍 الإحداثيات (للإدخال اليدوي)</strong>
+                        <small class="text-muted d-block">اتركها فارغة لاستخدام GPS التلقائي</small>
+                    </div>
+                    <div class="row g-2">
+                        <div class="col-6">
+                            <label for="manualLat" class="form-label small">خط العرض (Latitude)</label>
+                            <input type="text" id="manualLat" class="form-control" placeholder="مثال: 29.123456">
+                        </div>
+                        <div class="col-6">
+                            <label for="manualLng" class="form-label small">خط الطول (Longitude)</label>
+                            <input type="text" id="manualLng" class="form-control" placeholder="مثال: 31.123456">
+                        </div>
+                    </div>
+                </div>
+                <hr>
+
+                <button type="submit" class="btn btn-primary w-100 btn-submit" id="submitBtn">
+                    ✅ تسجيل الحضور
+                </button>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+    // ========== CONFIGURATION ==========
+    const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxMNEvR_DnqRHRNlMznu_MT1X54GzLAqBIxebj0-3JLoHmyUHWRc-US7VW_Lkm3oTnI/exec';
+    // ===================================
+
+    let geoData = null;
+    let gpsSuccess = false;
+
+    const statusEl = document.getElementById('status');
+    const formEl = document.getElementById('attendanceForm');
+    const overlay = document.getElementById('loadingOverlay');
+    const submitBtn = document.getElementById('submitBtn');
+
+    function getOrCreateDeviceId() {
+        try {
+            let id = localStorage.getItem('bsnuDeviceId');
+            if (!id) {
+                id = 'dev-' + Date.now() + '-' + Math.random().toString(16).slice(2);
+                localStorage.setItem('bsnuDeviceId', id);
+            }
+            return id;
+        } catch(e) {
+            return 'unknown-device';
+        }
+    }
+
+    async function getRealIp() {
+        try {
+            const res = await fetch('https://api.ipify.org?format=json');
+            const data = await res.json();
+            return data.ip || 'Unknown';
+        } catch(e) {
+            return 'Unknown';
+        }
+    }
+
+    function setStatus(msg, type = 'info') {
+        statusEl.textContent = msg;
+        statusEl.className = `alert mt-3 text-center alert-${type === 'success' ? 'success' : (type === 'error' ? 'danger' : 'info')}`;
+    }
+
+    // GPS
+    window.addEventListener('load', function() {
+        if (!navigator.geolocation) {
+            overlay.style.display = 'none';
+            setStatus('❌ جهازك لا يدعم تحديد المواقع. يمكنك الإدخال يدوياً.', 'error');
+            gpsSuccess = true; // allow manual entry
+            return;
+        }
+
+        navigator.geolocation.getCurrentPosition(
+            (pos) => {
+                geoData = {
+                    lat: pos.coords.latitude,
+                    lng: pos.coords.longitude,
+                    accuracy: pos.coords.accuracy
+                };
+                gpsSuccess = true;
+                overlay.style.display = 'none';
+                setStatus('✅ تم تحديد موقعك بنجاح! يمكنك متابعة التسجيل (أو تعديل الإحداثيات يدوياً).', 'success');
+            },
+            (err) => {
+                overlay.style.display = 'none';
+                setStatus('⚠️ لم نتمكن من تحديد موقعك تلقائياً. الرجاء إدخال الإحداثيات يدوياً في الحقول المخصصة.', 'error');
+                gpsSuccess = true; // allow manual only
+            },
+            { enableHighAccuracy: true, timeout: 10000 }
+        );
+    });
+
+    // Submit form
+    formEl.addEventListener('submit', async function(e) {
+        e.preventDefault();
+        
+        // Disable button to prevent double submit
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '⏳ جاري التسجيل...';
+
+        const name = document.getElementById('name').value.trim();
+        const studentId = document.getElementById('studentId').value.trim();
+        const manualLat = document.getElementById('manualLat').value.trim();
+        const manualLng = document.getElementById('manualLng').value.trim();
+
+        if (!name || !studentId) {
+            setStatus('❌ يرجى إدخال الاسم والرقم الجامعي', 'error');
+            submitBtn.disabled = false;
+            submitBtn.innerHTML = '✅ تسجيل الحضور';
+            return;
+        }
+
+        let finalLat, finalLng, accuracy = null;
+
+        // Use manual coordinates if provided, else use GPS
+        if (manualLat && manualLng) {
+            finalLat = parseFloat(manualLat);
+            finalLng = parseFloat(manualLng);
+            if (isNaN(finalLat) || isNaN(finalLng)) {
+                setStatus('❌ الإحداثيات المدخلة غير صحيحة (أرقام فقط مع نقطة عشرية)', 'error');
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = '✅ تسجيل الحضور';
+                return;
+            }
+            accuracy = 0; // manual override
+        } else if (geoData && geoData.lat && geoData.lng) {
+            finalLat = geoData.lat;
+            finalLng = geoData.lng;
+            accuracy = geoData.accuracy;
+        } else {
+            setStatus('❌ لا توجد إحداثيات متاحة. الرجاء إدخال خط الطول والعرض يدوياً أو السماح بالوصول إلى GPS.', 'error');
+            submitBtn.disabled = false;
+            submitBtn.innerHTML = '✅ تسجيل الحضور';
+            return;
+        }
+
+        const realIp = await getRealIp();
+        const deviceId = getOrCreateDeviceId();
+
+        const payload = {
+            name: name,
+            studentId: studentId,
+            lat: finalLat,
+            lng: finalLng,
+            accuracy: accuracy,
+            userAgent: navigator.userAgent,
+            ip: realIp,
+            deviceId: deviceId
+        };
+
+        setStatus('⏳ جاري الاتصال بالخادم...', 'info');
+
+        try {
+            const response = await fetch(SCRIPT_URL, {
+                method: 'POST',
+                mode: 'no-cors',  // to avoid CORS issues
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify(payload)
+            });
+
+            // With no-cors, we can't read the response properly
+            // So we assume success if no error
+            setStatus('✅ تم إرسال طلب التسجيل! سيتم تحديثك قريباً.', 'success');
+            
+            // Reset form optionally
+            document.getElementById('name').value = '';
+            document.getElementById('studentId').value = '';
+            document.getElementById('manualLat').value = '';
+            document.getElementById('manualLng').value = '';
+            
+        } catch(err) {
+            console.error('Fetch error:', err);
+            setStatus('❌ خطأ في الاتصال بالخادم: ' + err.message, 'error');
+        } finally {
+            submitBtn.disabled = false;
+            submitBtn.innerHTML = '✅ تسجيل الحضور';
+            // Optional: reload GPS after 3 seconds
+            setTimeout(() => {
+                if(geoData) setStatus('✅ جاهز لتسجيل حضور جديد', 'success');
+                else setStatus('⚠️ أدخل البيانات أو انتظر GPS', 'info');
+            }, 2000);
+        }
+    });
+</script>
+</body>
+</html>
